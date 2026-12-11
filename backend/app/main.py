@@ -1,4 +1,4 @@
-import hashlib,os,secrets,uuid,time,json
+import hashlib,ipaddress,os,secrets,uuid,time,json
 from datetime import datetime,timezone,timedelta,date
 from pathlib import Path
 from typing import Literal
@@ -63,11 +63,40 @@ def auth_config(request:Request):return envelope(supabase_auth.public_config(),r
 def session_status(request:Request):
     has_auth=bool(request.cookies.get('shield_session') or request.cookies.get('shield_supabase_session') or request.headers.get('authorization','').startswith('Bearer '))
     return envelope({'authenticated':has_auth},request)
+def _trusted_proxy_networks():
+    raw=os.environ.get('TRUSTED_PROXIES','')
+    nets=[]
+    for item in raw.split(','):
+        item=item.strip()
+        if not item:continue
+        try:nets.append(ipaddress.ip_network(item,strict=False))
+        except ValueError:continue
+    return nets
+def client_ip(request:Request)->str:
+    peer=request.client.host if request.client else 'unknown'
+    nets=_trusted_proxy_networks()
+    if not nets:return peer
+    try:peer_ip=ipaddress.ip_address(peer)
+    except ValueError:return peer
+    if not any(peer_ip in net for net in nets):return peer
+    xff=request.headers.get('x-forwarded-for','')
+    if xff:
+        for hop in reversed([part.strip() for part in xff.split(',') if part.strip()]):
+            try:hop_ip=ipaddress.ip_address(hop)
+            except ValueError:return peer
+            if not any(hop_ip in net for net in nets):return str(hop_ip)
+    real_ip=request.headers.get('x-real-ip','').strip()
+    if real_ip:
+        try:
+            parsed=ipaddress.ip_address(real_ip)
+            if not any(parsed in net for net in nets):return str(parsed)
+        except ValueError:pass
+    return peer
 @app.post('/api/v1/session/login')
 def login(body:Login,request:Request,response:Response):
     if supabase_auth.AUTH_MODE=='supabase':fail(404,'Use the configured Supabase sign-in provider.')
     check_origin(request)
-    host=request.client.host if request.client else 'unknown'
+    host=client_ip(request)
     key=hashlib.sha256((host+body.identifier.lower()).encode()).hexdigest()
     with transaction() as c:
         if one(c,"SELECT count(*) AS n FROM login_attempts WHERE key_hash=%s AND NOT successful AND occurred_at>now()-interval '10 minutes'",(key,))['n']>=20:fail(429,'Too many attempts. Wait ten minutes before trying again.')

@@ -18,6 +18,19 @@ import psycopg
 from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[1]
+SAFE_BUILD_ENV_KEYS = (
+    'PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+    'TEMP', 'TMP', 'TMPDIR', 'SystemRoot', 'ComSpec',
+    'LANG', 'LC_ALL', 'CI', 'NODE_ENV', 'NODE_OPTIONS',
+)
+
+
+def sanitized_build_env(source_env=None):
+    source = os.environ if source_env is None else source_env
+    return {
+        k: v for k, v in source.items()
+        if k in SAFE_BUILD_ENV_KEYS or k.startswith('NPM_CONFIG_')
+    }
 
 
 def scoped_url(dsn, name):
@@ -52,8 +65,9 @@ def check_suite(suite, port):
             # active hosted preview or archival source application.
             with socket.socket() as probe:
                 probe.bind(('127.0.0.1', port))
-            subprocess.run(['npm', '--prefix', 'frontend', 'run', 'build'], cwd=ROOT, check=True)
-            subprocess.run([sys.executable, 'scripts/build_sw.py'], cwd=ROOT, check=True)
+            build_env = sanitized_build_env()
+            subprocess.run(['npm', '--prefix', 'frontend', 'run', 'build'], cwd=ROOT, env=build_env, check=True)
+            subprocess.run([sys.executable, 'scripts/build_sw.py'], cwd=ROOT, env=build_env, check=True)
             with (ROOT / '.runtime/rbac-browser-server.log').open('w') as log:
                 try:
                     api = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'backend.app.main:app',

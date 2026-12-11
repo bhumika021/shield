@@ -8,6 +8,10 @@ from pathlib import Path
 from urllib.parse import parse_qs,urlsplit,urlunsplit,quote,unquote
 import psycopg
 from psycopg import sql
+try:
+    from scripts.scram import scram_sha256
+except ImportError:
+    from scram import scram_sha256
 
 R=Path(__file__).resolve().parents[1]
 def write_env(path,values):
@@ -101,7 +105,7 @@ def configure():
                 if not flags or any(flags):raise ValueError('Missing or over-privileged runtime role.')
             provisioned=True
             for role,password in passwords.items():
-                connection.execute(sql.SQL('ALTER ROLE {} LOGIN PASSWORD {}').format(sql.Identifier(role),sql.Literal(password)))
+                connection.execute(sql.SQL('ALTER ROLE {} LOGIN PASSWORD {}').format(sql.Identifier(role),sql.Literal(scram_sha256(password))))
         common={'AUTH_MODE':'supabase','SUPABASE_URL':url,'SUPABASE_PUBLISHABLE_KEY':publishable,
                 'SUPABASE_SECRET_KEY':secret,'SUPABASE_STORAGE_BUCKET':bucket,'MEDIA_BACKEND':'supabase','SHIELD_DB_SCHEMA':'shield'}
         allowed_origins=os.environ.get('SHIELD_ALLOWED_ORIGINS','http://127.0.0.1:4180,http://localhost:4180')
